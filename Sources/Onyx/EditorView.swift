@@ -26,9 +26,16 @@ final class OnyxTextView: NSTextView {
     /// Heading/list folding (EditorFolding.swift): display only, the text is never changed.
     let folds = EditorFolds()
     var applyingFolds = false
+    /// Tables drawn as a grid while the caret is elsewhere (EditorTables.swift): display only too.
+    let tables = EditorTables()
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
+        // NSTextView leaves the clip at its text container; a wide table bleeds into the margins.
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(rect: dirtyRect).setClip()
+        tables.draw(dirtyRect)
+        NSGraphicsContext.restoreGraphicsState()
         folds.draw(dirtyRect)
     }
 
@@ -99,12 +106,28 @@ final class OnyxTextView: NSTextView {
         if abs(textContainerInset.width - inset) > 0.5 {
             textContainerInset = NSSize(width: inset, height: 96)
         }
+        tables.layoutChanged()
     }
 
     // ⌘-click follows [[links]]; plain click edits.
     override func mouseDown(with event: NSEvent) {
         if !event.modifierFlags.contains(.command), let (region, _) = folds.hit(convert(event.locationInWindow, from: nil)) {
             folds.toggle(region); return   // the chevron or the ⋯ pill: never moves the caret
+        }
+        let p = convert(event.locationInWindow, from: nil)
+        if tables.isOnTable(p) {
+            // ⌘-click follows a link in a drawn table; a plain click puts the caret in that cell,
+            // which shows the table's source.
+            if event.modifierFlags.contains(.command) {
+                if let l = tables.link(at: p) { followTableLink(l.target) }
+                return
+            }
+            if isEditable, let loc = tables.caretLocation(at: p) {
+                window?.makeFirstResponder(self)
+                setSelectedRange(NSRange(location: loc, length: 0))
+                scrollRangeToVisible(selectedRange())
+                return
+            }
         }
         if event.modifierFlags.contains(.command), let tag = tag(at: convert(event.locationInWindow, from: nil)) {
             onOpenTag(tag); return   // ⌘-click a #tag: open it in the Tags pane
@@ -115,9 +138,20 @@ final class OnyxTextView: NSTextView {
         super.mouseDown(with: event)
     }
 
+    /// A link in a drawn table cell: web and mail links open in the browser, anything else
+    /// (a [[note]], a local file) the way a [[link]] in the text does.
+    private func followTableLink(_ target: String) {
+        if let u = URL(string: target), let scheme = u.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) {
+            NSWorkspace.shared.open(u)
+        } else if !target.isEmpty {
+            onFollowLink(target)
+        }
+    }
+
     // ⌘-hover over a [[link]] shows the same preview card the reader shows on hover.
     var onPreview: (_ target: String?, _ rect: NSRect) -> Void = { _, _ in }
     private var previewRange: NSRange?
+    private var previewTableRect: NSRect?
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
         let p = convert(event.locationInWindow, from: nil)
@@ -132,6 +166,14 @@ final class OnyxTextView: NSTextView {
     }
     override func mouseExited(with event: NSEvent) { super.mouseExited(with: event); endPreviewHover(); folds.mouseExited() }
     func previewHover(_ flags: NSEvent.ModifierFlags, at point: NSPoint) {
+        if flags.contains(.command), bounds.contains(point), let l = tables.link(at: point), !l.target.contains("://"), !l.target.hasPrefix("mailto:") {
+            if l.rect == previewTableRect { return }
+            previewTableRect = l.rect
+            previewRange = NSRange(location: NSNotFound, length: 0)   // so endPreviewHover closes it
+            onPreview(l.target, l.rect)
+            return
+        }
+        previewTableRect = nil
         guard flags.contains(.command), bounds.contains(point), let hit = wikilinkHit(at: point) else { endPreviewHover(); return }
         if hit.range == previewRange { return }
         previewRange = hit.range
@@ -395,7 +437,8 @@ final class OnyxTextView: NSTextView {
 
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
         // Carets never live inside folded text: navigation steps over it, Find/outline/undo open it.
-        let ranges = folds.adjust(ranges, stillSelecting: stillSelecting)
+        // A table the selection lands on shows its source.
+        let ranges = tables.adjust(folds.adjust(ranges, stillSelecting: stillSelecting), stillSelecting: stillSelecting)
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
         needsDisplay = true
         if !stillSelecting, panel.isVisible || linkCtx != nil || fieldCtx != nil || tagCtx != nil { DispatchQueue.main.async { [weak self] in self?.refreshSuggestions() } }
@@ -609,6 +652,7 @@ struct EditorView: NSViewRepresentable {
         tv.textContainerInset = NSSize(width: 80, height: 96)
         tv.delegate = context.coordinator
         tv.folds.attach(tv)
+        tv.tables.attach(tv)
         tv.folds.onChange = { [weak ws] p in ws?.editorFoldsChanged(p) }
         tv.suggest = { [weak ws] part, q in ws?.linkSuggestions(part, q) ?? [] }
         tv.fieldSuggest = { [weak ws] part, q in ws?.fieldSuggestions(part, q) ?? [] }
@@ -664,6 +708,7 @@ struct EditorView: NSViewRepresentable {
         context.coordinator.load(text)
         context.coordinator.loadedPath = path
         tv.isEditable = source == nil
+        tv.tables.editableChanged()
         context.coordinator.wasLive = source == nil
         if source == nil { DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) } }
         // Open where this pane was (⌘↩ from the reader, or a fresh split), then report as it scrolls.
@@ -686,7 +731,7 @@ struct EditorView: NSViewRepresentable {
         c.parent = self
         guard let tv = c.textView else { return }
         let live = source == nil
-        if tv.isEditable != live { tv.isEditable = live }
+        if tv.isEditable != live { tv.isEditable = live; tv.tables.editableChanged() }
         if live { ws.liveEditor = tv }
         if live && !c.wasLive { DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) } }
         c.wasLive = live
@@ -762,9 +807,9 @@ struct EditorView: NSViewRepresentable {
             guard let tv = textView, let ts = tv.textStorage else { return }
             let sel = tv.selectedRange()
             let visible = tv.enclosingScrollView?.contentView.bounds.origin
-            tv.folds.loading = true
+            tv.folds.loading = true; tv.tables.loading = true
             ts.setAttributedString(NSAttributedString(string: text, attributes: highlighter.baseAttributes))
-            tv.folds.loading = false
+            tv.folds.loading = false; tv.tables.loading = false
             restyle(ts, full: true)
             if keepSelection {
                 tv.setSelectedRange(NSRange(location: min(sel.location, (text as NSString).length), length: 0))
@@ -791,6 +836,7 @@ struct EditorView: NSViewRepresentable {
         func rehighlight() {
             guard let ts = textView?.textStorage else { return }
             restyle(ts, full: true)
+            textView?.tables.rebuild()
             textView?.needsDisplay = true
         }
 

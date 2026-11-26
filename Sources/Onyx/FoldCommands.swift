@@ -44,12 +44,17 @@ extension Workspace {
     }
 
     /// Settings ▸ Editor ▸ Folding changed: every open editor re-reads its folds.
-    static func applyFoldPrefs() {
+    static func applyFoldPrefs() { eachEditor { $0.folds.prefsChanged() } }
+
+    /// Settings ▸ Editor ▸ Show tables as a grid changed.
+    static func applyTablePrefs() { eachEditor { $0.tables.rebuild() } }
+
+    private static func eachEditor(_ body: (OnyxTextView) -> Void) {
         for w in NSApp.windows {
             guard let root = w.contentView else { continue }
             var stack: [NSView] = [root]
             while let v = stack.popLast() {
-                if let tv = v as? OnyxTextView { tv.folds.prefsChanged() }
+                if let tv = v as? OnyxTextView { body(tv) }
                 stack.append(contentsOf: v.subviews)
             }
         }

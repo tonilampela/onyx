@@ -245,6 +245,7 @@ struct EditorSettingsPage: View {
     @AppStorage(EditorPrefs.spellcheck) private var spellcheck = true
     @AppStorage(EditorPrefs.foldHeadings) private var foldHeadings = true
     @AppStorage(EditorPrefs.foldLists) private var foldLists = true
+    @AppStorage(EditorPrefs.renderTables) private var renderTables = true
     @AppStorage(NoteComposer.Settings.confirmMergeKey) private var confirmMerge = true
     @AppStorage(NoteComposer.Settings.placementKey) private var mergePlacement = NoteComposer.Placement.append.rawValue
     @AppStorage(NoteComposer.Settings.locationKey) private var extractLocation = NoteComposer.NewLocation.sameFolder.rawValue
@@ -261,6 +262,10 @@ struct EditorSettingsPage: View {
                     .font(.system(size: 11)).foregroundStyle(Color.faint)
                 Toggle("Check spelling while typing", isOn: $spellcheck)
                     .onChange(of: spellcheck) { Workspace.applySpellcheck(spellcheck) }
+                Toggle("Show tables as a grid", isOn: $renderTables)
+                    .onChange(of: renderTables) { Workspace.applyTablePrefs() }
+                Text("A table shows its Markdown again when the caret is in it.")
+                    .font(.system(size: 11)).foregroundStyle(Color.faint)
             } header: { settingsHeader("Editor") }
 
             Section {

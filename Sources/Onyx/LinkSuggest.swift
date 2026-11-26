@@ -272,6 +272,42 @@ enum TypeSelfTest {
                     print("[edhover] \(arg) at \(Int(b.midX)),\(Int(b.midY))")
                 } else { print("[edhover] not found") }
             }
+        case "edtables":   // each table in the editor: range and drawn (with height) or source
+            if let tv = editor() { print("[edtables] caret=\(tv.selectedRange().location) \(tv.tables.debugDescription) frames=\(tv.tables.drawnFrames.map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" })") }
+        case "caret", "caretat":   // caret <offset> | caretat <text>: put the caret there, as Find or the outline would
+            if let tv = editor() {
+                let i = line.hasPrefix("caret ") ? Int(arg) : (tv.string as NSString).range(of: arg).location
+                if let i, i != NSNotFound { tv.window?.makeFirstResponder(tv); tv.setSelectedRange(NSRange(location: i, length: 0)); tv.scrollRangeToVisible(tv.selectedRange()) }
+                print("[caret] \(tv.selectedRange().location) \(tv.tables.debugDescription)")
+            }
+        case "arrow":   // arrow up|down|left|right: what the arrow key does to the caret
+            if let tv = editor() {
+                let m: TableSelection.Move = ["up": .up, "down": .down, "left": .left, "right": .right][arg] ?? .other
+                tv.tables.testMove = m
+                switch m { case .up: tv.moveUp(nil); case .down: tv.moveDown(nil); case .left: tv.moveLeft(nil); case .right: tv.moveRight(nil); case .other: break }
+                tv.tables.testMove = nil
+                let ns = tv.string as NSString, c = tv.selectedRange().location
+                let line = ns.lineRange(for: NSRange(location: min(c, ns.length), length: 0))
+                print("[arrow] \(arg) caret=\(c) col=\(c - line.location) line=\(ns.substring(with: line).trimmingCharacters(in: .newlines).debugDescription) \(tv.tables.debugDescription)")
+            }
+        case "edtableclick":   // edtableclick <i> <fx> <fy>: click drawn table i at that fraction of its drawing
+            let a = arg.split(separator: " ").compactMap { Double($0) }
+            if let tv = editor(), a.count >= 3, tv.tables.drawnFrames.indices.contains(Int(a[0])), let w = tv.window {
+                let f = tv.tables.drawnFrames[Int(a[0])]
+                let p = tv.convert(NSPoint(x: f.minX + f.width * a[1], y: f.minY + f.height * a[2]), to: nil)
+                let cmdFlag: NSEvent.ModifierFlags = a.count > 3 && a[3] == 1 ? .command : []
+                if let e = NSEvent.mouseEvent(with: .leftMouseDown, location: p, modifierFlags: cmdFlag, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                    tv.mouseDown(with: e)
+                }
+                let ns = tv.string as NSString, c = tv.selectedRange().location
+                let line = ns.lineRange(for: NSRange(location: min(c, ns.length), length: 0))
+                print("[edtableclick] caret=\(c) line=\(ns.substring(with: line).trimmingCharacters(in: .newlines).debugDescription) \(tv.tables.debugDescription)")
+            } else { print("[edtableclick] no such drawn table") }
+        case "edshot":   // edshot <png>: the editor's visible rect as the view draws it (never the screen)
+            if let tv = editor(), let rep = tv.bitmapImageRepForCachingDisplay(in: tv.visibleRect) {
+                tv.cacheDisplay(in: tv.visibleRect, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: arg)); print("[edshot] \(arg)")
+            }
         case "find": ws.openFind(); ws.finder.query = arg; DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { print("[find] \(findState(ws))"); fflush(stdout) }
         case "findstate": print("[find] \(findState(ws))")
         case "findnext": ws.findStep(1); print("[find] \(findState(ws))")

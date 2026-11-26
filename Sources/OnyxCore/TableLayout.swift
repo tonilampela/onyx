@@ -4,7 +4,8 @@ import Foundation
 /// short cells (dates, numbers, compact tokens) stay on one line. Widths are
 /// in ems. If they still sum to more than `available`, the table should
 /// scroll horizontally rather than shrink. The reader applies the same policy
-/// in CSS and a small typesetting pass.
+/// in CSS and a small typesetting pass; the editor's drawn tables
+/// (`RenderedTable.columnWidths`) apply it with measured glyph widths.
 public enum TableLayout {
 
     /// Floor for a wrapping column, in ems — enough for a few words of
